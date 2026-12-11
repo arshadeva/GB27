@@ -274,3 +274,4 @@ input.txt:focus{border-color:var(--acc)}
 @media (max-width:760px){.ctools button span{display:none}.ctools button{width:40px}.gest{grid-template-columns:repeat(3,58px)}}
 .hud.coachmode .hud-tac{top:calc(44px + var(--sat))}
 .pause-menu{z-index:7}.cpanel{z-index:8}
+.hud.coachmode .radar{bottom:auto;top:calc(66px + var(--sat));left:calc(10px + var(--sal));transform:none}

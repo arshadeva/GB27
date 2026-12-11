@@ -345,11 +345,11 @@ class MatchScene {
     switch (kind) {
       case 'attack': return { R: [0.12 + Math.abs(w2) * 0.12, 0.18, -0.05 + Math.abs(w2) * 0.15], L: [-0.9, 0.2, 0.5] };
       case 'defend': return { R: [-0.25 - Math.abs(w2) * 0.35, 0.3, 0.55], L: [-0.25 - Math.abs(w2) * 0.35, 0.3, 0.55] };
-      case 'press': { const p = Math.abs(w); return { R: [-0.05 + p * 0.1, 0.15, 1.1 - p * 1.0], L: [-0.05 + p * 0.1, 0.15, 1.1 - p * 1.0] }; }
-      case 'calm': { const d = -0.05 - u * 0.5; return { R: [d, 0.35, 0.15], L: [d, 0.35, 0.15] }; }
-      case 'wide': { const o = 0.2 + Math.abs(w2) * 0.9; return { R: [0.0, -o, 0.15], L: [0.0, -o, 0.15] }; }
+      case 'press': { const p = Math.abs(w); return { R: [0.1 + p * 0.1, 0.15, 1.1 - p * 1.0], L: [0.1 + p * 0.1, 0.15, 1.1 - p * 1.0] }; }
+      case 'calm': { const d = 0.15 - u * 0.5; return { R: [d, 0.35, 0.15], L: [d, 0.35, 0.15] }; }
+      case 'wide': { const o = 0.2 + Math.abs(w2) * 0.9; return { R: [0.12, -o, 0.15], L: [0.12, -o, 0.15] }; }
       case 'hype': {
-        if (u < 0.6) { const c = Math.abs(w); return { R: [-0.15, 0.25 + c * 0.35, 0.55], L: [-0.15, 0.25 + c * 0.35, 0.55] }; }
+        if (u < 0.6) { const c = Math.abs(w); return { R: [0.22, 0.25 + c * 0.35, 0.5], L: [0.22, 0.25 + c * 0.35, 0.5] }; }
         const v = (u - 0.6) / 0.4; return { R: [0.4 + v * 0.9, 0.05, 1.3], L: [0.4 + v * 0.9, 0.05, 1.3] };
       }
     }
