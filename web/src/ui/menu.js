@@ -124,6 +124,7 @@ function settingsHTML() {
     ${row('quality', 'Kualitas Grafis', [[0, 'Rendah (HP kentang)'], [1, 'Sedang'], [2, 'Tinggi']], s.quality)}
     ${row('fps', 'Batas FPS', [[30, '30 FPS (hemat)'], [60, '60 FPS (mulus)']], s.fps)}
     ${row('camera', 'Kamera Pertandingan', [['broadcast', 'Siaran'], ['close', 'Dekat']], s.camera)}
+    ${row('careerCam', 'Kamera Karier Pemain', [['pov', 'POV (mata pemain)'], ['broadcast', 'Siaran'], ['close', 'Dekat']], s.careerCam || 'pov')}
   </div><div class="panel col">
     <h3>${icon('ball', 14)} Permainan</h3>
     ${row('difficulty', 'Tingkat Kesulitan', DIFF_NAMES.map((n, i) => [i, n]), s.difficulty)}
@@ -136,7 +137,7 @@ function setBody() { return settingsHTML(); }
 
 function changeSetting(k, v) {
   const s = G.settings;
-  if (k === 'camera') s[k] = v;
+  if (k === 'camera' || k === 'careerCam') s[k] = v;
   else if (k === 'sound') { s.sound = v === '1'; setSound(s.sound); }
   else s[k] = +v;
   saveSettings(s);

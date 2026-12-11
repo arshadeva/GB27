@@ -9,6 +9,9 @@ Game sepak bola 3D ringan untuk HP Android (mode miring/landscape). Bisa dimaink
 - **Kota open world** (khusus Karier Pemain): jalan kaki atau naik mobil ke warung, resto, gym, barbershop, toko fashion & sepatu, dealer mobil, bioskop, apartemen, lapangan latihan, dan stadion.
 - **Karier Manajer**: susunan pemain & formasi, latihan, transfer beli/jual, keuangan, dewan direksi.
 - **Karier Pelatih**: mulai dari klub terkecil, raih tawaran dari klub lebih besar, bisa dipecat.
+- **Kamera POV pemain** (Karier Pemain): lihat laga dari mata pemainmu. Joystick mengikuti arah pandang, ada panah penunjuk bola saat bola di luar layar. Kamera bisa diganti (POV / Siaran / Dekat) kapan saja.
+- **POV Pelatih – Pinggir Lapangan** (Karier Pelatih & Manajer): berdiri di area teknik, mondar-mandir pakai joystick, geser layar untuk menoleh, zoom, ikuti bola otomatis, percepat ×2/×4. Gestur tangan SERANG, BERTAHAN, TEKAN, TENANG, MELEBAR, SEMANGAT mengubah cara main tim. Bisa ganti pemain (maks. 5) dan ganti formasi, mentalitas, pressing, lebar serangan, dan tempo di tengah laga.
+- **Grafik**: pemain dengan wajah (mata, alis, hidung, telinga, bibir), kerah, nomor punggung, cahaya tepi. Stadion bertribun dua tingkat dengan atap, lampu sorot, papan LED berjalan, pita nama klub, bangku cadangan berisi pemain, pelatih kedua tim, wasit dan dua hakim garis, bendera sudut, dan bayangan empat arah saat laga malam.
 - **7 liga, 126 klub** (Inggris, Italia, Jerman, Spanyol, Indonesia, Denmark, Turki). Nama klub dan pemain diplesetkan, logo buatan sendiri.
 - **Berita**, klasemen, top skor, jadwal.
 - **3 slot simpanan**: simpan, muat, hapus, data baru.

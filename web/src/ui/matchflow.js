@@ -7,6 +7,15 @@ import { icon } from '../icons.js';
 import { esc } from '../util.js';
 import { unlockAudio } from '../audio.js';
 
+// Pemain cadangan: kiper cadangan + 6 pemain terbaik di luar starting XI
+export function benchFor(state, clubId, xi) {
+  const ids = new Set(xi.map((p) => p && p.id));
+  const sq = squadOf(state, clubId).filter((p) => !ids.has(p.id)).sort((a, b) => b.ovr - a.ovr);
+  const gk = sq.find((p) => p.pos === 'GK');
+  const rest = sq.filter((p) => p !== gk).slice(0, gk ? 6 : 7);
+  return gk ? [gk, ...rest] : rest;
+}
+
 export function launchMatch(o) {
   const state = o.state;
   const h = o.homeLineup || lineupFor(state, o.homeId);
@@ -16,9 +25,10 @@ export function launchMatch(o) {
   const m = createMatch({
     state, homeId: o.homeId, awayId: o.awayId,
     homeXI: h.xi, homeFormation: h.formation, awayXI: a.xi, awayFormation: a.formation,
-    humanSide: o.humanSide ?? null, controlMode: o.controlMode || 'team', userPid: o.userPid,
+    homeBench: o.homeBench || benchFor(state, o.homeId, h.xi), awayBench: o.awayBench || benchFor(state, o.awayId, a.xi),
+    humanSide: o.humanSide ?? null, coachSide: o.coachSide ?? null, controlMode: o.controlMode || 'team', userPid: o.userPid,
     difficulty: o.difficulty ?? G.settings.difficulty, halfMinutes: o.halfMinutes ?? G.settings.halfMinutes,
-    camera: G.settings.camera, btnSize: G.settings.btnSize, celebration: o.celebration,
+    camera: o.camera || G.settings.camera, quality: G.settings.quality, btnSize: G.settings.btnSize, celebration: o.celebration,
     startHalf: o.startHalf, startScore: o.startScore, startEvents: o.startEvents, quitLabel: o.quitLabel,
     onEnd: (res) => {
       setScene(null);

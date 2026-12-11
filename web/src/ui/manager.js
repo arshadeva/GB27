@@ -118,6 +118,7 @@ export function managerHub(tab = 'home', fresh) {
     save: () => toast(saveGame() ? 'Tersimpan ' + icon('check', 14) : 'Gagal menyimpan'),
     menu: () => { saveGame(); homeScreen('home'); },
     play: () => playMatch(false),
+    side: () => playMatch(false, true),
     sim: () => playMatch(true),
     next: () => finishWeek(),
     leagueDone: () => finishLeague(),
@@ -178,7 +179,10 @@ function homeTab() {
       main = `<h3>${icon('calendar', 14)} Pekan ${s.week + 1} · ${fmtDateShort(weekDate(s, s.week))}</h3><div class="vs" style="padding:4px 0">
         <div class="team">${crest(H, 52)}<div class="nm" style="font-size:13px">${esc(H.short)}</div></div><div style="text-align:center"><div class="vsx" style="font-size:24px">VS</div><div class="small mut">${esc(H.stadium)}</div></div><div class="team">${crest(A, 52)}<div class="nm" style="font-size:13px">${esc(A.short)}</div></div></div>
         <div class="small mut" style="text-align:center">Kekuatan: ${esc(club.short)} <b style="color:var(--txt)">${tr.ovr}</b> vs ${esc(opp.short)} <b style="color:var(--txt)">${otr.ovr}</b> · ${m.formation} · ${DIFF_NAMES[G.settings.difficulty]}</div>
-        <div style="display:flex;gap:8px;margin-top:auto"><button class="btn primary grow" data-act="play">${icon('play', 16)} Main</button><button class="btn grow" data-act="sim">${icon('sparkle', 16)} Simulasi</button></div>`;
+        <div style="display:flex;gap:6px;margin-top:auto;flex-wrap:wrap">${s.mode === 'coach'
+          ? `<button class="btn primary grow" data-act="side">${icon('whistle', 16)} Pinggir Lapangan</button><button class="btn grow" data-act="play">${icon('play', 16)} Kontrol Tim</button>`
+          : `<button class="btn primary grow" data-act="play">${icon('play', 16)} Main</button><button class="btn grow" data-act="side">${icon('whistle', 16)} Pinggir Lapangan</button>`}<button class="btn grow" data-act="sim">${icon('sparkle', 16)} Simulasi</button></div>
+        <div class="small mut" style="margin-top:4px">Pinggir Lapangan: POV pelatih di area teknik — mondar-mandir, beri gestur, ganti pemain & taktik.</div>`;
     }
   }
   const mini = tb.slice(0, 5);
@@ -363,7 +367,7 @@ function jobTab() {
 }
 
 // ---------------- pertandingan ----------------
-function playMatch(sim) {
+function playMatch(sim, sideline) {
   const s = S(), m = M(), club = CLUB();
   const fx = fixtureOf(s, club.id);
   if (!fx) return;
@@ -374,8 +378,10 @@ function playMatch(sim) {
     afterMatch({ hg: r.hg, ag: r.ag, homeId: fx.m[0], awayId: fx.m[1], events: r.goals.map((g) => ({ side: g.side, pid: g.pid, name: s.players[g.pid].n, ast: g.ast, min: g.min })), quit: false, minute: 90, players: null, stats: null }, true);
     return;
   }
+  const side = fx.home ? 'home' : 'away';
   launchMatch({
-    state: s, homeId: fx.m[0], awayId: fx.m[1], humanSide: fx.home ? 'home' : 'away', controlMode: 'team', quitLabel: 'Simulasi Sisa Laga',
+    state: s, homeId: fx.m[0], awayId: fx.m[1], quitLabel: 'Simulasi Sisa Laga',
+    ...(sideline ? { coachSide: side, camera: 'coach' } : { humanSide: side, controlMode: 'team' }),
     onEnd: (res) => {
       if (res.quit) simRemainder(s, res);
       applyPlayedResult(s, res);

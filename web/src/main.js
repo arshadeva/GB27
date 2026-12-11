@@ -1,5 +1,5 @@
 // Titik masuk aplikasi GB27.
-import { initEngine } from './gfx/engine.js';
+import { initEngine, engine } from './gfx/engine.js';
 import { loadSettings } from './store.js';
 import { G, onBack, toast } from './ui/ui.js';
 import { homeScreen, registerNav } from './ui/menu.js';
@@ -17,6 +17,7 @@ function boot() {
   initEngine(document.getElementById('gl'), G.settings);
   registerNav({ kickoff: kickoffScreen, openCareer, newCareer });
   window.__gs = () => G.state;
+  window.__engine = engine;
   window.__nav = { home: () => homeScreen('home'), openCareer, newCareer, world: openWorld, hub: playerHub };
   homeScreen('home');
   const b = document.getElementById('boot');

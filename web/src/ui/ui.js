@@ -25,7 +25,7 @@ export function setBack(fn) { current = current || {}; current.back = fn; }
 export function onBack() {
   const m = document.getElementById('modal');
   if (m.classList.contains('show')) { if (modalOnClose) modalOnClose(); closeModal(); return true; }
-  if (window.__match && !window.__match.paused) { window.__match.togglePause(true); return true; }
+  if (window.__match && window.__match.phase !== 'end') { window.__match.togglePause(); return true; }
   if (current && current.back) { current.back(); return true; }
   return false;
 }

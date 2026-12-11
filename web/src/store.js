@@ -56,6 +56,7 @@ const DEFAULT_SETTINGS = {
   difficulty: 1,
   halfMinutes: 3,
   camera: 'broadcast',
+  careerCam: 'pov',
   btnSize: 1,
   lastSlot: -1,
 };

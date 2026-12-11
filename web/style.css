@@ -233,3 +233,44 @@ input.txt:focus{border-color:var(--acc)}
   .goal-t{font-size:48px}
 }
 @media (max-width:900px){.tab{padding:7px 9px;letter-spacing:0;font-size:11px;gap:4px}.top{gap:6px;padding-left:calc(8px + var(--sal));padding-right:calc(8px + var(--sar))}}
+/* ---- HUD tambahan: kamera, POV, pelatih ---- */
+.hud-cam{position:absolute;top:calc(8px + var(--sat));right:calc(58px + var(--sar));height:40px;padding:0 10px;border-radius:12px;background:rgba(6,10,26,.8);border:1px solid rgba(255,255,255,.15);display:flex;align-items:center;gap:6px;font-size:11px;font-weight:800;color:var(--txt)}
+.hud-skip{right:calc(178px + var(--sar))}
+.hud-tac{position:absolute;top:calc(44px + var(--sat));left:calc(12px + var(--sal));font-size:10px;font-weight:700;background:rgba(6,10,26,.7);padding:2px 8px;border-radius:6px;pointer-events:none;color:var(--mut)}
+.hud-tac b{color:var(--acc)}.hud-tac i{color:#ffd23f;font-style:normal}
+.hud-name~.hud-tac{top:calc(66px + var(--sat))}
+.ball-ind{position:absolute;left:0;top:0;width:40px;height:40px;border-radius:50%;background:rgba(6,10,26,.78);border:2px solid var(--acc);display:none;pointer-events:none!important;will-change:transform}
+.ball-ind:before{content:'';position:absolute;left:12px;top:12px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:inset 0 0 0 2px #222}
+.ball-ind i{position:absolute;inset:0}
+.ball-ind i:after{content:'';position:absolute;right:-12px;top:50%;margin-top:-7px;border:7px solid transparent;border-left:10px solid var(--acc)}
+.look-zone{position:absolute;right:0;top:0;width:58%;height:100%;touch-action:none}
+.ctools{position:absolute;top:calc(8px + var(--sat));right:calc(178px + var(--sar));display:flex;gap:5px}
+.ctools button{width:54px;height:40px;border-radius:10px;background:rgba(6,10,26,.8);border:1px solid rgba(255,255,255,.15);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:8px;font-weight:800;text-transform:uppercase;color:var(--txt)}
+.ctools button.on{border-color:var(--acc);color:var(--acc)}
+.gest{position:absolute;right:calc(10px + var(--sar));bottom:10px;display:grid;grid-template-columns:repeat(3,66px);gap:6px}
+.gest button{height:50px;border-radius:12px;background:rgba(10,16,40,.66);border:1.5px solid rgba(255,255,255,.35);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:9px;font-weight:900;text-transform:uppercase;color:var(--txt);touch-action:none}
+.gest button:active{background:rgba(198,255,0,.5);color:#0a0f20;transform:scale(.94)}
+.cpanel{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(3,6,16,.74);z-index:6}
+.cpanel.show{display:flex}
+.cp-box{background:linear-gradient(160deg,#141d45,#0b1030);border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:12px 14px;width:min(740px,95vw);max-height:94vh;overflow:auto}
+.cp-box h2{font-style:italic;text-transform:uppercase;font-size:16px;margin-bottom:8px;display:flex;align-items:center;gap:6px}
+.cp-box h2 small{font-size:11px;color:var(--acc);margin-left:auto;font-style:normal}
+.cp-cols{display:grid;grid-template-columns:1.25fr 1fr;gap:10px}
+.cp-h{font-size:10px;color:var(--mut);margin:2px 0 4px;text-transform:uppercase;font-weight:800}
+.cp-list{display:flex;flex-direction:column;gap:3px;max-height:56vh;overflow:auto}
+.cp-row{display:grid;grid-template-columns:24px 1fr 34px 54px 30px;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;background:rgba(255,255,255,.05);border:1px solid transparent;font-size:12px;text-align:left;color:var(--txt)}
+.cp-list .cp-row[data-in]{grid-template-columns:24px 1fr 34px 46px}
+.cp-row b{color:var(--acc)}.cp-row i{font-style:normal;color:var(--mut);font-size:10px;font-weight:800}
+.cp-row .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-row .rt{font-weight:800;text-align:right}
+.cp-row.on{border-color:var(--acc);background:rgba(198,255,0,.14)}
+.cp-row.off{opacity:.38}
+.stam{height:6px;background:rgba(255,255,255,.12);border-radius:3px;overflow:hidden;display:block}
+.stam em{display:block;height:100%}
+.cp-btns{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
+.cp-box .field{margin-bottom:8px}
+.sub-l{font-size:14px;margin-top:2px}.sub-l .in{color:#1fd17c}.sub-l .out{color:#ff5e57;margin-left:10px}
+.hud.povmode .radar{opacity:.95}
+@media (max-width:760px){.ctools button span{display:none}.ctools button{width:40px}.gest{grid-template-columns:repeat(3,58px)}}
+.hud.coachmode .hud-tac{top:calc(44px + var(--sat))}
+.pause-menu{z-index:7}.cpanel{z-index:8}

@@ -1,13 +1,21 @@
 // Mesin pertandingan 3D: fisika bola, AI tim, kontrol pemain, kiper, bola mati, gol, HUD.
 import * as THREE from 'three';
 import { Crowd, lookFromPlayer } from '../gfx/rig.js';
-import { buildStadium, ballTexture, HL, HW, GOAL_W, GOAL_H } from '../gfx/stadium.js';
-import { FORMATIONS, POS_GROUP } from '../db.js';
+import { buildStadium, ballTexture, HL, HW, GOAL_W, GOAL_H, DUGOUT, TECH } from '../gfx/stadium.js';
+import { FORMATIONS, POS_GROUP, posPenalty } from '../db.js';
 import { Controls } from '../input.js';
 import { crestSVG } from '../crest.js';
 import { icon } from '../icons.js';
 import * as SFX from '../audio.js';
-import { clamp, lerp, angDiff, colorDist, esc, gauss } from '../util.js';
+import { clamp, lerp, angDiff, colorDist, esc, gauss, luminance } from '../util.js';
+
+const _v3 = new THREE.Vector3();
+const SKINS = ['#ffdbac', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#5c3a21'];
+export const GESTURES = [
+  ['attack', 'Serang', 'bolt'], ['defend', 'Bertahan', 'shield'], ['press', 'Tekan', 'run'],
+  ['calm', 'Tenang', 'hand'], ['wide', 'Melebar', 'swap'], ['hype', 'Semangat', 'fire'],
+];
+const MENT_NAME = ['Bertahan', 'Seimbang', 'Menyerang'], PRESS_NAME = ['Rendah', 'Normal', 'Tinggi'];
 
 const G = 9.81, BR = 0.11;
 export const DIFF_NAMES = ['Easy', 'Regular', 'Profesional', 'Top Player', 'Expert'];
@@ -42,8 +50,18 @@ export function createMatch(opts) {
 
 class MP {
   constructor(m, team, p, idx, slot) {
-    this.m = m; this.team = team; this.p = p; this.idx = idx; this.slot = slot; this.sp = slot[0];
+    this.m = m; this.team = team; this.idx = idx; this.slot = slot; this.sp = slot[0];
     this.isGK = slot[0] === 'GK';
+    this.x = 0; this.z = 0; this.vx = 0; this.vz = 0; this.face = 0;
+    this.stun = 0; this.kickCD = 0; this.holdT = 0; this.decT = 0; this.tackleCD = 0; this.lunge = 0; this.lungeDir = [0, 0];
+    this.runT = 0; this.noCatch = 0; this.turn = 0;
+    this.rig = null;
+    this.celebrate = null; this.celebT = 0;
+    this.setPlayer(p);
+  }
+  setPlayer(p) {
+    const team = this.team;
+    this.p = p;
     const a = p.a;
     const bonus = team.aiBonus;
     if (this.isGK) {
@@ -53,12 +71,8 @@ class MP {
     }
     this.maxSpeed = (6.6 + clamp(this.pac, 30, 99) * 0.028) * team.speedMul;
     if (this.isGK) this.maxSpeed *= 0.9;
-    this.x = 0; this.z = 0; this.vx = 0; this.vz = 0; this.face = 0;
-    this.stun = 0; this.kickCD = 0; this.holdT = 0; this.decT = 0; this.tackleCD = 0; this.lunge = 0; this.lungeDir = [0, 0];
-    this.runT = 0; this.stamina = 100; this.noCatch = 0; this.turn = 0;
+    this.stamina = 100; this.fat = 0;
     this.st = { g: 0, a: 0, sh: 0, sot: 0, ps: 0, pc: 0, tk: 0, tkw: 0, sv: 0, int: 0, touch: 0 };
-    this.rig = null;
-    this.celebrate = null; this.celebT = 0;
   }
   get speed() { return Math.hypot(this.vx, this.vz); }
 }
@@ -70,14 +84,20 @@ class MatchScene {
     this.diff = clamp(o.difficulty ?? 1, 0, 4);
     this.halfMinutes = o.halfMinutes || 3;
     this.timeScale = 45 / this.halfMinutes; // detik game per detik nyata
+    this.q = o.quality ?? 1;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.5, 400);
+    this.camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.5, 450);
+    this.scene.add(this.camera); // agar tangan POV pelatih (anak kamera) ikut dirender
     this.night = o.night ?? Math.random() < 0.5;
     const home = this.state.clubs[o.homeId], away = this.state.clubs[o.awayId];
     this.homeClub = home; this.awayClub = away;
     const { hk, ak } = kitsFor(home, away);
-    this.stadium = buildStadium(this.scene, { night: this.night, crowdColors: [home.c1, home.c2, home.c1, '#ffffff', away.c1, '#222222'] });
-    this.crowd = new Crowd(this.scene, 23);
+    this.stadium = buildStadium(this.scene, { night: this.night, quality: this.q, homeColor: home.c1, awayColor: away.c1, homeName: home.name, crowdColors: [home.c1, home.c2, home.c1, '#ffffff', away.c1, '#222222'] });
+    this.coachSide = o.coachSide || null;
+    const benchH = (o.homeBench || []).slice(0, 7), benchA = (o.awayBench || []).slice(0, 7);
+    this.showBench = this.q > 0 || !!this.coachSide;
+    const nRigs = 22 + 3 + 2 + (this.showBench ? benchH.length + benchA.length : 0);
+    this.crowd = new Crowd(this.scene, nRigs, { multiShadow: this.night && this.q > 0, lo: this.q === 0, night: this.night });
     // bola
     const bm = new THREE.Mesh(new THREE.IcosahedronGeometry(BR, 2), new THREE.MeshLambertMaterial({ map: ballTexture() }));
     this.ballMesh = bm; this.scene.add(bm);
@@ -95,10 +115,15 @@ class MatchScene {
     this.teams[0].opp = this.teams[1]; this.teams[1].opp = this.teams[0];
     this.all = [...this.teams[0].mps, ...this.teams[1].mps];
     this.humanTeam = o.humanSide === 'home' ? this.teams[0] : o.humanSide === 'away' ? this.teams[1] : null;
+    this.coachTeam = this.coachSide === 'home' ? this.teams[0] : this.coachSide === 'away' ? this.teams[1] : null;
+    if (this.coachTeam) this.humanTeam = null;
     this.mode = o.controlMode || 'team';
     this.userMP = o.userPid != null ? this.all.find((m) => m.p.id === o.userPid) : null;
     if (this.mode === 'player' && !this.userMP) this.mode = 'team';
     if (this.humanTeam) this.controlled = this.mode === 'player' ? this.userMP : this.humanTeam.mps[9] || this.humanTeam.mps[1];
+    // bangku cadangan, pelatih & perangkat pertandingan
+    this.teams[0].bench = benchH.map((p) => ({ p, out: false })); this.teams[1].bench = benchA.map((p) => ({ p, out: false }));
+    this.buildPeople(hk, ak);
     this.half = o.startHalf || 1;
     this.clock = this.half === 2 ? 45 * 60 : 0;
     this.score = [o.startScore ? o.startScore[0] : 0, o.startScore ? o.startScore[1] : 0];
@@ -110,12 +135,18 @@ class MatchScene {
     this.phaseT = 0;
     this.restart = null;
     this.paused = false;
-    this.camMode = o.camera || 'broadcast';
+    this.speedMul = 1;
+    this.camModes = this.coachTeam ? ['coach', 'broadcast', 'close'] : this.mode === 'player' && this.userMP ? ['pov', 'broadcast', 'close'] : ['broadcast', 'close'];
+    this.camMode = this.camModes.includes(o.camera) ? o.camera : this.coachTeam ? 'coach' : 'broadcast';
     this.camPos = new THREE.Vector3(0, 30, 40);
     this.camLook = new THREE.Vector3();
+    this.povYaw = 0; this.povPitch = -0.1; this.basisYaw = null;
+    this.zoom = 0; this.follow = true; this.dragT = 0;
     this.userRequest = 0;
     this.chargeB = 0;
     this.buildHUD();
+    if (this.coachTeam) this.buildArms();
+    this.applyCamMode();
     this.setDirs();
     this.setupKickoff(this.half === 1 ? this.teams[0] : this.teams[1]);
     SFX.startCrowd(0.18);
@@ -123,19 +154,66 @@ class MatchScene {
     window.__match = this;
   }
 
+  // ---------- pelatih, pemain cadangan, wasit ----------
+  buildPeople(hk, ak) {
+    const C = this.crowd;
+    const mkLook = (o) => ({ boots: '#111111', skin: SKINS[o.skin ?? 2], hairColor: o.hc || '#1a1410', hairStyle: o.hair ?? 0, beard: !!o.beard, height: o.h || 1.8, build: o.build || 1, face: o.face || 0, ...o.kit });
+    // pelatih kedua tim
+    const r = (seed) => { const x = Math.sin(seed * 9301 + 49297) * 233280; return x - Math.floor(x); };
+    this.coaches = this.teams.map((t, i) => {
+      const seed = t.club.id + 7;
+      const suit = i === 0 ? '#1a1f2e' : '#2b2b2b';
+      const look = mkLook({ skin: Math.floor(r(seed) * 5), hc: ['#1a1410', '#3b2a1e', '#9a9a9a', '#d9d9d9'][Math.floor(r(seed + 1) * 4)], hair: [0, 1, 5][Math.floor(r(seed + 2) * 3)], beard: r(seed + 3) < 0.4, h: 1.74 + r(seed + 4) * 0.12, kit: { shirt: suit, shorts: suit, thigh: suit, socks: suit, longSleeve: true, trim: '#ffffff' } });
+      const xc = DUGOUT.xs[i];
+      const c = { team: t, xc, x: xc + (i ? -2 : 2), z: TECH.z0 + 1.4, vx: 0, vz: 0, face: Math.PI, tx: null, tz: null, wanderT: 2 + Math.random() * 4, gestT: 6 + Math.random() * 8, rig: C.add(look) };
+      c.rig.place(c.x, c.z, c.face);
+      t.coach = c;
+      return c;
+    });
+    // pemain cadangan duduk di bangku
+    this.teams.forEach((t, i) => {
+      t.benchRigs = [];
+      t.subs = 0; t.subbedOut = []; t.tac = { ment: 0, press: 1, width: 0, calm: 0, boost: 0 };
+      if (!this.showBench) return;
+      const xc = DUGOUT.xs[i];
+      t.bench.forEach((b, k) => {
+        const R = C.add(this.benchLook(b.p, t.kit));
+        R.place(xc - 3.3 + k * 1.1, DUGOUT.z + 0.5, Math.PI);
+        R.animate(0.016, { idlePose: 'sit' });
+        R.freeze();
+        t.benchRigs.push(R);
+      });
+    });
+    // wasit + 2 hakim garis
+    const yellowish = [hk.shirt, ak.shirt].some((c) => colorDist(c, '#ffd400') < 150);
+    const refKit = { shirt: yellowish ? '#151515' : '#ffd400', shorts: '#111111', socks: '#111111', trim: '#111111', longSleeve: false };
+    this.officials = [0, 1, 2].map((k) => {
+      const o = { k, x: k === 0 ? -3 : k === 1 ? 10 : -10, z: k === 0 ? -8 : k === 1 ? -HW - 1 : HW + 1, vx: 0, vz: 0, face: k === 2 ? Math.PI : 0 };
+      o.rig = C.add(mkLook({ skin: [1, 2, 3][k], hc: '#1a1410', hair: [5, 1, 0][k], h: 1.8, kit: refKit }));
+      o.rig.place(o.x, o.z, o.face);
+      return o;
+    });
+  }
+  benchLook(p, kit) {
+    const L = lookFromPlayer(p, kit, false);
+    return { ...L, shirt: '#1d2438', longSleeve: true, trim: kit.shirt, num: 0 };
+  }
+
   mkTeam(side, club, xi, formation, kit) {
     const team = { side, club, kit, formation: formation || '4-3-3', mps: [], dir: 1, opp: null, score: 0, pressExtra: 0 };
-    const isAI = this.o.humanSide !== side;
+    const ref = this.o.humanSide || this.o.coachSide || null; // sisi pemain manusia / pelatih
+    const opp = !!ref && ref !== side; // tim lawan AI -> terkena tingkat kesulitan
+    const human = !!this.o.humanSide && this.o.humanSide === side;
     const d = this.diff;
-    team.aiBonus = isAI && this.o.humanSide ? DIFF.aiBonus[d] : 0;
-    team.speedMul = isAI && this.o.humanSide ? DIFF.speed[d] : 1;
-    team.react = isAI && this.o.humanSide ? DIFF.react[d] : 0.34;
-    team.passErr = isAI && this.o.humanSide ? DIFF.passErr[d] : this.o.humanSide ? 1 / DIFF.userAssist[d] : 1;
-    team.shotErr = isAI && this.o.humanSide ? DIFF.shotErr[d] : this.o.humanSide ? 1 / DIFF.userAssist[d] : 1;
-    team.tackle = isAI && this.o.humanSide ? DIFF.tackle[d] : 1;
-    team.tackleRate = isAI && this.o.humanSide ? DIFF.tackleRate[d] : 1.3;
-    team.pressers = isAI && this.o.humanSide ? DIFF.pressers[d] : 1;
-    team.gkMul = this.o.humanSide ? (isAI ? DIFF.gkAI[d] : DIFF.gkUser[d]) : 0.95;
+    team.aiBonus = opp ? DIFF.aiBonus[d] : 0;
+    team.speedMul = opp ? DIFF.speed[d] : 1;
+    team.react = opp ? DIFF.react[d] : 0.34;
+    team.passErr = opp ? DIFF.passErr[d] : human ? 1 / DIFF.userAssist[d] : 1;
+    team.shotErr = opp ? DIFF.shotErr[d] : human ? 1 / DIFF.userAssist[d] : 1;
+    team.tackle = opp ? DIFF.tackle[d] : 1;
+    team.tackleRate = opp ? DIFF.tackleRate[d] : 1.3;
+    team.pressers = opp ? DIFF.pressers[d] : this.o.coachSide === side ? 2 : 1;
+    team.gkMul = ref ? (opp ? DIFF.gkAI[d] : human ? DIFF.gkUser[d] : 0.95) : 0.95;
     const slots = FORMATIONS[team.formation] || FORMATIONS['4-3-3'];
     xi.forEach((p, i) => {
       const mp = new MP(this, team, p, i, slots[i]);
@@ -159,24 +237,32 @@ class MatchScene {
   // ---------- HUD ----------
   buildHUD() {
     const hud = document.createElement('div');
-    hud.className = 'hud';
+    hud.className = 'hud' + (this.coachTeam ? ' coachmode' : '');
     const H = this.homeClub, A = this.awayClub;
     hud.innerHTML = `
+      ${this.coachTeam ? '<div class="look-zone" id="lookZone"></div>' : ''}
       <div class="sb"><span class="sb-c">${crestSVG(H, 22)}</span><b class="sb-n">${esc(H.short)}</b><span class="sb-s" id="sbS">0 - 0</span><b class="sb-n">${esc(A.short)}</b><span class="sb-c">${crestSVG(A, 22)}</span><span class="sb-t" id="sbT">00:00</span></div>
       <div class="hud-name" id="hudName"></div>
+      <div class="hud-tac" id="hudTac"></div>
+      <button class="hud-cam" id="hudCam"></button>
       <button class="hud-pause" id="hudPause">${icon('pause', 20)}</button>
       <div class="banner" id="banner"></div>
       <div class="power" id="power"><i></i></div>
       <canvas class="radar" id="radar" width="132" height="86"></canvas>
+      <div class="ball-ind" id="ballInd"><i></i></div>
       <div class="pause-menu" id="pauseMenu"></div>`;
     document.getElementById('hud').appendChild(hud);
     this.hud = hud;
     this.$s = hud.querySelector('#sbS'); this.$t = hud.querySelector('#sbT'); this.$name = hud.querySelector('#hudName');
     this.$banner = hud.querySelector('#banner'); this.$power = hud.querySelector('#power'); this.$powerBar = this.$power.firstChild;
     this.$radar = hud.querySelector('#radar'); this.rctx = this.$radar.getContext('2d');
+    this.$ind = hud.querySelector('#ballInd'); this.$tac = hud.querySelector('#hudTac');
     hud.querySelector('#hudPause').addEventListener('click', () => this.togglePause());
+    this.$cam = hud.querySelector('#hudCam');
+    this.$cam.addEventListener('click', () => { SFX.click(); this.cycleCam(); });
     this.$pm = hud.querySelector('#pauseMenu');
-    if (this.humanTeam) {
+    if (this.coachTeam) this.buildCoachHUD(hud);
+    else if (this.humanTeam) {
       this.ctl = new Controls(hud, [
         { id: 'a', label: 'Umpan', icon: 'swap', x: 108, y: 26, key: ['KeyJ', 'Space'] },
         { id: 'b', label: 'Tembak', icon: 'target', x: 20, y: 86, cls: 'big', key: ['KeyK'] },
@@ -186,14 +272,140 @@ class MatchScene {
     } else {
       const sk = document.createElement('button');
       sk.className = 'btn ghost hud-skip'; sk.textContent = 'Percepat ×4';
-      sk.onclick = () => { this.fast = !this.fast; sk.textContent = this.fast ? 'Normal' : 'Percepat ×4'; };
+      sk.onclick = () => { this.speedMul = this.speedMul > 1 ? 1 : 4; sk.textContent = this.speedMul > 1 ? 'Normal' : 'Percepat ×4'; };
       hud.appendChild(sk);
     }
     this.updateScore();
+    this.updateTacHUD();
+  }
+
+  buildCoachHUD(hud) {
+    this.ctl = new Controls(hud, [], { size: this.o.btnSize || 1 });
+    const tools = document.createElement('div');
+    tools.className = 'ctools';
+    tools.innerHTML = `<button data-ct="subs">${icon('swap', 18)}<span>Ganti</span></button><button data-ct="tac">${icon('board', 18)}<span>Taktik</span></button>
+      <button data-ct="follow" class="on">${icon('ball', 18)}<span>Ikuti Bola</span></button><button data-ct="zoom">${icon('eye', 18)}<span>Zoom</span></button><button data-ct="speed">${icon('play', 18)}<span>×1</span></button>`;
+    hud.appendChild(tools);
+    this.$tools = tools;
+    tools.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ct]'); if (!b) return;
+      SFX.click();
+      const k = b.dataset.ct;
+      if (k === 'subs') this.openSubs(this.coachTeam);
+      else if (k === 'tac') this.openTactics(this.coachTeam);
+      else if (k === 'follow') { this.follow = !this.follow; b.classList.toggle('on', this.follow); this.dragT = 0; }
+      else if (k === 'zoom') { this.zoom = (this.zoom + 1) % 3; b.querySelector('span').textContent = ['Zoom', 'Zoom ×2', 'Zoom ×3'][this.zoom]; this.applyCamMode(); }
+      else if (k === 'speed') { this.speedMul = this.speedMul === 1 ? 2 : this.speedMul === 2 ? 4 : 1; b.querySelector('span').textContent = '×' + this.speedMul; }
+    });
+    const g = document.createElement('div');
+    g.className = 'gest';
+    g.innerHTML = GESTURES.map(([k, l, ic]) => `<button data-g="${k}">${icon(ic, 18)}<span>${l}</span></button>`).join('');
+    hud.appendChild(g);
+    g.addEventListener('pointerdown', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; e.preventDefault(); this.gesture(this.coachTeam, b.dataset.g, true); });
+    // geser layar kanan untuk melihat sekeliling
+    const lz = hud.querySelector('#lookZone');
+    let lp = null;
+    lz.addEventListener('pointerdown', (e) => { lp = { id: e.pointerId, x: e.clientX, y: e.clientY }; lz.setPointerCapture?.(e.pointerId); });
+    lz.addEventListener('pointermove', (e) => {
+      if (!lp || e.pointerId !== lp.id) return;
+      const dx = e.clientX - lp.x, dy = e.clientY - lp.y; lp.x = e.clientX; lp.y = e.clientY;
+      const k = this.camera.fov / 62;
+      this.povYaw -= dx * 0.0055 * k; this.povPitch = clamp(this.povPitch - dy * 0.0045 * k, -0.75, 0.6);
+      this.dragT = 2.5;
+    });
+    const end = (e) => { if (lp && e.pointerId === lp.id) lp = null; };
+    lz.addEventListener('pointerup', end); lz.addEventListener('pointercancel', end);
+  }
+
+  // tangan orang pertama untuk POV pelatih (menempel ke kamera)
+  buildArms() {
+    const g = new THREE.Group();
+    const sleeve = new THREE.MeshLambertMaterial({ color: 0x1c2232 });
+    const cuff = new THREE.MeshLambertMaterial({ color: 0xf2f2f2 });
+    const skin = new THREE.MeshLambertMaterial({ color: new THREE.Color(this.o.coachSkin || '#d19a66') });
+    const mk = (s) => {
+      const sh = new THREE.Group(); sh.position.set(s * 0.21, -0.3, 0.05);
+      const up = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.34, 8), sleeve); up.rotation.x = Math.PI / 2; up.position.z = -0.17; sh.add(up);
+      const el = new THREE.Group(); el.position.z = -0.34; sh.add(el);
+      const fo = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.044, 0.28, 8), sleeve); fo.rotation.x = Math.PI / 2; fo.position.z = -0.14; el.add(fo);
+      const cf = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.03, 8), cuff); cf.rotation.x = Math.PI / 2; cf.position.z = -0.285; el.add(cf);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), skin); hand.scale.set(0.95, 0.65, 1.35); hand.position.z = -0.34; el.add(hand);
+      const th = new THREE.Mesh(new THREE.SphereGeometry(0.02, 6, 4), skin); th.scale.set(1, 1, 2); th.position.set(-s * 0.045, 0.01, -0.32); el.add(th);
+      g.add(sh);
+      return { sh, el };
+    };
+    this.arms = { g, L: mk(-1), R: mk(1), kind: null, t: 0, dur: 1.4, walk: 0 };
+    this.camera.add(g);
+  }
+
+  // pose tangan POV: [bahuX, bahuY(ke dalam), sikuX] per tangan
+  armPose(kind, u) {
+    const rest = [-1.35, 0.1, 0.2];
+    const w = Math.sin(u * Math.PI * 6), w2 = Math.sin(u * Math.PI * 3);
+    switch (kind) {
+      case 'attack': return { R: [0.12 + Math.abs(w2) * 0.12, 0.18, -0.05 + Math.abs(w2) * 0.15], L: [-0.9, 0.2, 0.5] };
+      case 'defend': return { R: [-0.25 - Math.abs(w2) * 0.35, 0.3, 0.55], L: [-0.25 - Math.abs(w2) * 0.35, 0.3, 0.55] };
+      case 'press': { const p = Math.abs(w); return { R: [-0.05 + p * 0.1, 0.15, 1.1 - p * 1.0], L: [-0.05 + p * 0.1, 0.15, 1.1 - p * 1.0] }; }
+      case 'calm': { const d = -0.05 - u * 0.5; return { R: [d, 0.35, 0.15], L: [d, 0.35, 0.15] }; }
+      case 'wide': { const o = 0.2 + Math.abs(w2) * 0.9; return { R: [0.0, -o, 0.15], L: [0.0, -o, 0.15] }; }
+      case 'hype': {
+        if (u < 0.6) { const c = Math.abs(w); return { R: [-0.15, 0.25 + c * 0.35, 0.55], L: [-0.15, 0.25 + c * 0.35, 0.55] }; }
+        const v = (u - 0.6) / 0.4; return { R: [0.4 + v * 0.9, 0.05, 1.3], L: [0.4 + v * 0.9, 0.05, 1.3] };
+      }
+    }
+    return { R: rest, L: rest };
+  }
+
+  updateArms(dt) {
+    const A = this.arms; if (!A) return;
+    A.g.visible = this.camMode === 'coach';
+    if (!A.g.visible) return;
+    let pose;
+    if (A.kind) {
+      A.t += dt;
+      const u = clamp(A.t / A.dur, 0, 1);
+      const P = this.armPose(A.kind, u), R = this.armPose(null, 0);
+      const bl = Math.min(1, u * 6, (1 - u) * 6);
+      pose = { R: P.R.map((v, i) => lerp(R.R[i], v, bl)), L: P.L.map((v, i) => lerp(R.L[i], v, bl)) };
+      if (A.t >= A.dur) A.kind = null;
+    } else pose = this.armPose(null, 0);
+    const sw = Math.sin(this.time * 7) * 0.08 * A.walk;
+    for (const [k, s] of [['R', 1], ['L', -1]]) {
+      const a = A[k], p = pose[k];
+      a.sh.rotation.x += (p[0] + (k === 'R' ? sw : -sw) - a.sh.rotation.x) * clamp(dt * 16, 0, 1);
+      a.sh.rotation.y += (s * p[1] - a.sh.rotation.y) * clamp(dt * 16, 0, 1);
+      a.el.rotation.x += (p[2] - a.el.rotation.x) * clamp(dt * 16, 0, 1);
+    }
   }
 
   updateScore() {
     this.$s.textContent = `${this.score[0]} - ${this.score[1]}`;
+  }
+
+  updateTacHUD() {
+    const t = this.coachTeam || (this.humanTeam && this.mode === 'team' ? this.humanTeam : null);
+    if (!t) { this.$tac.style.display = 'none'; return; }
+    const tc = t.tac;
+    this.$tac.innerHTML = `<b>${t.formation}</b> · ${MENT_NAME[tc.ment + 1]} · Pressing ${PRESS_NAME[tc.press]}${tc.width ? ' · Lebar' : ''}${tc.calm ? ' · Tenang' : ''}${tc.boost > 0 ? ' · <i>Semangat!</i>' : ''} · Ganti ${t.subs}/5`;
+  }
+
+  camLabel() { return { broadcast: 'Siaran', close: 'Dekat', pov: 'POV', coach: 'POV Pelatih' }[this.camMode]; }
+  cycleCam() {
+    const i = this.camModes.indexOf(this.camMode);
+    this.camMode = this.camModes[(i + 1) % this.camModes.length];
+    this.applyCamMode();
+  }
+  applyCamMode() {
+    const cm = this.camMode;
+    const fov = cm === 'pov' ? 72 : cm === 'coach' ? [62, 40, 26][this.zoom] : 38;
+    const near = cm === 'pov' ? 0.07 : cm === 'coach' ? 0.05 : 0.5;
+    if (this.camera.fov !== fov || this.camera.near !== near) { this.camera.fov = fov; this.camera.near = near; this.camera.updateProjectionMatrix(); }
+    if (this.userMP) { this.userMP.rig.hideHead = cm === 'pov'; }
+    if (this.coachTeam) this.coachTeam.coach.rig.setVisible(cm !== 'coach');
+    if (this.$cam) this.$cam.innerHTML = `${icon('camera', 16)}<span>${this.camLabel()}</span>`;
+    if (cm === 'pov' && this.userMP) { this.povYaw = this.userMP.face; this.povEye = null; }
+    if (cm === 'coach' && this.coachTeam) { const c = this.coachTeam.coach, b = this.ball; this.povYaw = Math.atan2(b.x - c.x, b.z - c.z); }
+    this.hud && this.hud.classList.toggle('povmode', cm === 'pov' || cm === 'coach');
   }
 
   banner(html, dur = 2.2, cls = '') {
@@ -204,10 +416,12 @@ class MatchScene {
   }
 
   togglePause(force) {
+    if (this.$cp && this.$cp.classList.contains('show')) { this.closePanel(); if (force !== true) return; }
     this.paused = force ?? !this.paused;
     if (this.paused) {
       const s = this.stats;
       const tp = this.poss[0] + this.poss[1];
+      const mgrT = this.coachTeam || (this.humanTeam && this.mode === 'team' ? this.humanTeam : null);
       this.$pm.innerHTML = `<div class="pm-box">
         <h2>Jeda</h2>
         <div class="pm-stats">
@@ -218,7 +432,8 @@ class MatchScene {
         </div>
         <div class="pm-btns">
           <button class="btn primary" data-pm="resume">${icon('play', 18)} Lanjut</button>
-          <button class="btn" data-pm="cam">${icon('camera', 18)} Kamera: ${this.camMode === 'broadcast' ? 'Siaran' : 'Dekat'}</button>
+          ${mgrT ? `<div style="display:flex;gap:8px"><button class="btn grow" data-pm="subs">${icon('swap', 18)} Ganti Pemain</button><button class="btn grow" data-pm="tac">${icon('board', 18)} Taktik</button></div>` : ''}
+          <button class="btn" data-pm="cam">${icon('camera', 18)} Kamera: ${this.camLabel()}</button>
           <button class="btn danger" data-pm="quit">${icon('exit', 18)} ${this.o.quitLabel || 'Keluar'}</button>
         </div></div>`;
       this.$pm.classList.add('show');
@@ -227,10 +442,156 @@ class MatchScene {
         SFX.click();
         const k = b.dataset.pm;
         if (k === 'resume') this.togglePause(false);
-        else if (k === 'cam') { this.camMode = this.camMode === 'broadcast' ? 'close' : 'broadcast'; this.togglePause(true); }
+        else if (k === 'cam') { this.cycleCam(); this.togglePause(true); }
+        else if (k === 'subs') { this.$pm.classList.remove('show'); this.openSubs(mgrT); }
+        else if (k === 'tac') { this.$pm.classList.remove('show'); this.openTactics(mgrT); }
         else if (k === 'quit') { this.togglePause(false); this.finish(true); }
       };
     } else this.$pm.classList.remove('show');
+  }
+
+  // ---------- panel pergantian pemain & taktik ----------
+  ensurePanel() {
+    if (this.$cp) return this.$cp;
+    const d = document.createElement('div');
+    d.className = 'cpanel';
+    this.hud.appendChild(d);
+    this.$cp = d;
+    return d;
+  }
+  closePanel() {
+    if (!this.$cp) return;
+    this.$cp.classList.remove('show');
+    this.paused = false;
+    this.$pm.classList.remove('show');
+    this.updateTacHUD();
+  }
+  rateOf(m) {
+    const t = m.team, i = t === this.teams[0] ? 0 : 1;
+    const my = this.score[i], their = this.score[1 - i];
+    const s = m.st;
+    let r = 6.0 + s.g * 1.0 + s.a * 0.7 + s.pc * 0.035 - (s.ps - s.pc) * 0.05 + s.sot * 0.15 + s.tkw * 0.18 + s.int * 0.08 + s.sv * 0.35 + (my > their ? 0.35 : my < their ? -0.25 : 0);
+    if (m.isGK || POS_GROUP[m.sp] === 'DEF') r += their === 0 ? 0.6 : -0.22 * their;
+    return clamp(Math.round(r * 10) / 10, 3, 10);
+  }
+  openSubs(team, sel = {}) {
+    const d = this.ensurePanel();
+    this.paused = true;
+    const left = 5 - team.subs;
+    const outM = sel.out != null ? team.mps[sel.out] : null;
+    const rows = team.mps.map((m, i) => {
+      const st = Math.round(m.stamina);
+      const col = st > 70 ? '#1fd17c' : st > 50 ? '#ffd23f' : '#ff5e57';
+      return `<button class="cp-row ${sel.out === i ? 'on' : ''}" data-out="${i}"><b>${m.p.num}</b><span class="nm">${esc(m.p.n)}</span><i>${m.sp}</i><span class="stam"><em style="width:${st}%;background:${col}"></em></span><span class="rt">${this.rateOf(m).toFixed(1)}</span></button>`;
+    }).join('');
+    const brows = team.bench.map((b, i) => {
+      const can = !b.out && (!outM || (outM.isGK === (b.p.pos === 'GK')));
+      return `<button class="cp-row ${sel.in === i ? 'on' : ''} ${can ? '' : 'off'}" data-in="${i}" ${can ? '' : 'disabled'}><b>${b.p.num}</b><span class="nm">${esc(b.p.n)}</span><i>${b.p.pos}</i><span class="rt">${b.out ? 'Keluar' : b.p.ovr}</span></button>`;
+    }).join('') || '<div class="small mut">Tidak ada pemain cadangan.</div>';
+    d.innerHTML = `<div class="cp-box"><h2>${icon('swap', 18)} Pergantian Pemain <small>Sisa ${left}</small></h2>
+      <div class="cp-cols"><div><div class="cp-h">Di Lapangan (stamina · rating)</div><div class="cp-list">${rows}</div></div>
+      <div><div class="cp-h">Cadangan</div><div class="cp-list">${brows}</div></div></div>
+      <div class="cp-btns"><button class="btn primary" data-cp="do" ${sel.out != null && sel.in != null && left > 0 ? '' : 'disabled'}>${icon('swap', 16)} Ganti</button><button class="btn" data-cp="close">${icon('play', 16)} Lanjut Main</button></div></div>`;
+    d.classList.add('show');
+    d.onclick = (e) => {
+      const b = e.target.closest('[data-out],[data-in],[data-cp]'); if (!b || b.disabled) return;
+      SFX.click();
+      if (b.dataset.out != null) this.openSubs(team, { ...sel, out: +b.dataset.out, in: sel.in != null && (team.mps[+b.dataset.out].isGK === (team.bench[sel.in].p.pos === 'GK')) ? sel.in : null });
+      else if (b.dataset.in != null) this.openSubs(team, { ...sel, in: +b.dataset.in });
+      else if (b.dataset.cp === 'do') { this.doSub(team, team.mps[sel.out], sel.in); this.openSubs(team, {}); }
+      else this.closePanel();
+    };
+  }
+  doSub(team, mp, bi) {
+    const b = team.bench[bi];
+    if (!b || b.out || team.subs >= 5) return;
+    const pin = b.p, pout = mp.p;
+    team.subbedOut.push({ p: pout, st: mp.st, sp: mp.sp, isGK: mp.isGK, team });
+    if (this.ball.owner === mp) { this.ball.owner = null; this.ball.last = mp; }
+    mp.setPlayer(pin);
+    mp.rig.setLook(lookFromPlayer(pin, team.kit, mp.isGK));
+    mp.rig.action = null;
+    team.bench[bi] = { p: pout, out: true };
+    if (team.benchRigs[bi]) team.benchRigs[bi].setLook(this.benchLook(pout, team.kit));
+    // pemain masuk dari pinggir lapangan dekat bangku
+    const xc = DUGOUT.xs[team === this.teams[0] ? 0 : 1];
+    mp.x = xc * 0.4; mp.z = HW + 0.6; mp.vx = mp.vz = 0; mp.stun = 0.3;
+    team.subs++;
+    if (mp === this.userMP) this.userMP = null;
+    this.banner(`<small>PERGANTIAN · ${esc(team.club.short)}</small><div class="sub-l"><span class="in">▲ ${esc(pin.n)}</span> <span class="out">▼ ${esc(pout.n)}</span></div>`, 2.6, 'small');
+    this.updateTacHUD();
+  }
+  openTactics(team) {
+    const d = this.ensurePanel();
+    this.paused = true;
+    const tc = team.tac;
+    const opt = (k, v, l, cur) => `<button class="opt ${cur === v ? 'on' : ''}" data-tk="${k}" data-tv="${v}">${l}</button>`;
+    d.innerHTML = `<div class="cp-box"><h2>${icon('board', 18)} Taktik ${esc(team.club.short)}</h2>
+      <div class="field"><label>Formasi</label><div class="opts">${Object.keys(FORMATIONS).map((f) => opt('f', f, f, team.formation)).join('')}</div></div>
+      <div class="field"><label>Mentalitas</label><div class="opts">${[-1, 0, 1].map((v) => opt('m', String(v), MENT_NAME[v + 1], String(tc.ment))).join('')}</div></div>
+      <div class="field"><label>Pressing</label><div class="opts">${[0, 1, 2].map((v) => opt('p', String(v), PRESS_NAME[v], String(tc.press))).join('')}</div></div>
+      <div class="field"><label>Lebar Serangan</label><div class="opts">${opt('w', '0', 'Normal', String(tc.width))}${opt('w', '1', 'Lebar', String(tc.width))}</div></div>
+      <div class="field"><label>Tempo</label><div class="opts">${opt('c', '0', 'Normal', String(tc.calm))}${opt('c', '1', 'Tenang (kuasai bola)', String(tc.calm))}</div></div>
+      <div class="cp-btns"><button class="btn primary" data-cp="close">${icon('play', 16)} Lanjut Main</button></div></div>`;
+    d.classList.add('show');
+    d.onclick = (e) => {
+      const b = e.target.closest('[data-tk],[data-cp]'); if (!b) return;
+      SFX.click();
+      if (b.dataset.cp) { this.closePanel(); return; }
+      const k = b.dataset.tk, v = b.dataset.tv;
+      if (k === 'f') this.setFormation(team, v);
+      else if (k === 'm') tc.ment = +v;
+      else if (k === 'p') tc.press = +v;
+      else if (k === 'w') tc.width = +v;
+      else if (k === 'c') tc.calm = +v;
+      this.openTactics(team);
+    };
+  }
+  setFormation(team, f) {
+    const slots = FORMATIONS[f];
+    if (!slots || f === team.formation) return;
+    const gi = slots.findIndex((s) => s[0] === 'GK');
+    const gk = team.gk;
+    const rest = team.mps.filter((m) => m !== gk);
+    const out = new Array(slots.length).fill(null);
+    out[gi] = gk;
+    const open = slots.map((_, i) => i).filter((i) => i !== gi);
+    const cost = (m, i) => posPenalty(m.p.pos, slots[i][0]) + Math.hypot(m.slot[1] - slots[i][1], (m.slot[2] - slots[i][2]) * 0.6) * 40;
+    while (rest.length) {
+      let best = null;
+      for (const m of rest) for (const i of open) { const c = cost(m, i); if (!best || c < best.c) best = { m, i, c }; }
+      out[best.i] = best.m; rest.splice(rest.indexOf(best.m), 1); open.splice(open.indexOf(best.i), 1);
+    }
+    out.forEach((m, i) => { m.slot = slots[i]; m.sp = slots[i][0]; m.idx = i; });
+    team.mps = out; team.formation = f;
+    this.all = [...this.teams[0].mps, ...this.teams[1].mps];
+  }
+
+  // gestur pelatih: mengubah instruksi tim
+  gesture(team, k, user) {
+    const tc = team.tac;
+    const now = this.time;
+    if (user && this.arms) { if (this.arms.kind) return; this.arms.kind = k; this.arms.t = 0; this.arms.dur = k === 'hype' ? 1.6 : 1.3; }
+    const rigAct = { attack: 'point', defend: 'calm', press: 'push', calm: 'calm', wide: 'spread', hype: 'clap' }[k];
+    team.coach.rig.play(rigAct, 1.6);
+    let msg = '';
+    if (k === 'attack') { tc.ment = 1; tc.calm = 0; msg = 'MAJU, SERANG!'; }
+    else if (k === 'defend') { tc.ment = -1; msg = 'TURUN, BERTAHAN!'; }
+    else if (k === 'press') { tc.press = 2; team.pressExtra = 8; msg = 'TEKAN TERUS!'; }
+    else if (k === 'calm') { tc.calm = 1; tc.press = Math.min(tc.press, 1); msg = 'TENANG, KUASAI BOLA'; }
+    else if (k === 'wide') { tc.width = tc.width ? 0 : 1; msg = tc.width ? 'MELEBAR KE SAYAP!' : 'MAIN DI TENGAH'; }
+    else if (k === 'hype') {
+      if (now - (team.hypeT ?? -99) < 30) msg = 'Pemain masih semangat';
+      else { tc.boost = 1; team.hypeT = now; msg = 'AYO SEMANGAT!'; this.cheer = Math.max(this.cheer, 1); }
+    }
+    if (user) {
+      this.banner(`<small>INSTRUKSI PELATIH</small><div>${msg}</div>`, 1.5, 'small');
+      // pemain terdekat merespon dengan lambaian
+      const c = team.coach;
+      const near = team.mps.filter((m) => !m.isGK && m !== this.ball.owner).sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z))[0];
+      if (near && !near.rig.action) near.rig.play('wave', 0.6);
+    }
+    this.updateTacHUD();
   }
 
   // ---------- setup ----------
@@ -257,24 +618,133 @@ class MatchScene {
     // pemain lawan keluar lingkaran tengah
     for (const m of kickTeam.opp.mps) { const d = Math.hypot(m.x, m.z); if (d < 9.5) { const k = 9.6 / (d || 1); m.x *= k; m.z *= k; } }
     for (const m of this.all) m.rig.place(m.x, m.z, m.face);
+    const [rf, l1, l2] = this.officials;
+    rf.x = -kickTeam.dir * 3; rf.z = -8; rf.vx = rf.vz = 0;
+    l1.x = HL * 0.3; l2.x = -HL * 0.3;
   }
 
   // ---------- loop ----------
   update(dt) {
-    if (this.paused) { this.crowd.update(); return; }
-    if (this.fast) dt *= 4;
-    const steps = dt > 0.05 ? 2 : 1;
-    const h = dt / steps;
+    if (this.coachTeam && this.ctl) this.ctl.poll(dt);
+    if (this.paused) { this.crowd.update(); if (this.ctl) this.ctl.endFrame(); return; }
+    if (this.coachTeam) this.updateCoachUser(dt);
+    const sdt = dt * this.speedMul;
+    const steps = Math.min(8, Math.max(1, Math.ceil(sdt / 0.034)));
+    const h = sdt / steps;
     for (let i = 0; i < steps; i++) this.step(h);
-    this.render(dt);
+    this.render(sdt, dt);
     if (this.ctl) this.ctl.endFrame();
+  }
+
+  // arah gerak joystick -> dunia. Di kamera POV, relatif terhadap arah pandang.
+  moveVec(x, y) {
+    const cm = this.camMode;
+    if (cm !== 'pov' && cm !== 'coach') { this.basisYaw = null; return [x, y]; }
+    if (Math.hypot(x, y) > 0.12) { if (this.basisYaw == null) this.basisYaw = this.povYaw; } else this.basisYaw = null;
+    const f = this.basisYaw ?? this.povYaw;
+    const Fx = Math.sin(f), Fz = Math.cos(f), Rx = -Math.cos(f), Rz = Math.sin(f);
+    return [Rx * x - Fx * y, Rz * x - Fz * y];
+  }
+
+  updateCoachUser(dt) {
+    const c = this.coachTeam.coach, b = this.ball;
+    const [mx, mz] = this.moveVec(this.ctl.move.x, this.ctl.move.y);
+    const k = clamp(dt * 8, 0, 1);
+    c.vx += (mx * 1.9 - c.vx) * k; c.vz += (mz * 1.9 - c.vz) * k;
+    c.x = clamp(c.x + c.vx * dt, c.xc - TECH.hw + 0.3, c.xc + TECH.hw - 0.3);
+    c.z = clamp(c.z + c.vz * dt, TECH.z0 + 0.2, TECH.z1 + 0.8);
+    const sp = Math.hypot(c.vx, c.vz);
+    const tf = sp > 0.4 ? Math.atan2(c.vx, c.vz) : this.camMode === 'coach' ? this.povYaw : Math.atan2(b.x - c.x, b.z - c.z);
+    c.face += clamp(angDiff(c.face, tf), -4 * dt, 4 * dt);
+    if (this.arms) this.arms.walk = clamp(sp / 1.9, 0, 1);
+  }
+
+  updateCoaches(dt) {
+    const b = this.ball;
+    for (const c of this.coaches) {
+      if (c.team === this.coachTeam) continue;
+      c.wanderT -= dt;
+      if (c.wanderT <= 0) {
+        c.wanderT = 4 + Math.random() * 7;
+        if (Math.random() < 0.7) { c.tx = c.xc + (Math.random() * 2 - 1) * (TECH.hw - 1); c.tz = TECH.z0 + 0.4 + Math.random() * (TECH.z1 - TECH.z0 - 0.2); }
+      }
+      let tvx = 0, tvz = 0;
+      if (c.tx != null) { const dx = c.tx - c.x, dz = c.tz - c.z, d = Math.hypot(dx, dz); if (d > 0.25) { tvx = (dx / d) * 1.15; tvz = (dz / d) * 1.15; } else c.tx = null; }
+      const k = clamp(dt * 6, 0, 1);
+      c.vx += (tvx - c.vx) * k; c.vz += (tvz - c.vz) * k;
+      c.x += c.vx * dt; c.z += c.vz * dt;
+      const sp = Math.hypot(c.vx, c.vz);
+      const tf = sp > 0.4 ? Math.atan2(c.vx, c.vz) : Math.atan2(b.x - c.x, b.z - c.z);
+      c.face += clamp(angDiff(c.face, tf), -3 * dt, 3 * dt);
+      c.gestT -= dt;
+      if (c.gestT <= 0 && this.phase === 'play') { c.gestT = 9 + Math.random() * 14; c.rig.play(['point', 'push', 'calm', 'spread', 'clap'][Math.floor(Math.random() * 5)], 1.6); }
+    }
+  }
+
+  moveOfficial(o, tx, tz, dt, vmax, faceIdle) {
+    const dx = tx - o.x, dz = tz - o.z, d = Math.hypot(dx, dz);
+    const s = d > 0.5 ? Math.min(vmax, d * 1.3) : 0;
+    const k = clamp(dt * 5, 0, 1);
+    o.vx += ((d > 0.01 ? dx / d : 0) * s - o.vx) * k; o.vz += ((d > 0.01 ? dz / d : 0) * s - o.vz) * k;
+    o.x += o.vx * dt; o.z += o.vz * dt;
+    const sp = Math.hypot(o.vx, o.vz), b = this.ball;
+    const tf = sp > 2.4 ? Math.atan2(o.vx, o.vz) : faceIdle ?? Math.atan2(b.x - o.x, b.z - o.z);
+    o.face += clamp(angDiff(o.face, tf), -6 * dt, 6 * dt);
+  }
+
+  updateOfficials(dt) {
+    const b = this.ball;
+    const [ref, l1, l2] = this.officials;
+    let tx, tz;
+    if (this.phase === 'goal' || this.phase === 'half' || this.phase === 'kickoff') { tx = ref.x; tz = ref.z; if (this.phase === 'goal' && this.phaseT > 1.5) { tx = -3; tz = -8; } }
+    else {
+      tx = clamp(b.x * 0.85 - Math.sign(b.x || 1) * 3, -HL + 8, HL - 8);
+      tz = clamp(b.z * 0.45 + (b.z > 1 ? -8.5 : 8.5), -HW + 3, HW - 3);
+      // jangan menghalangi bola
+      if (Math.hypot(tx - b.x, tz - b.z) < 6) tz += b.z > 0 ? -3 : 3;
+    }
+    this.moveOfficial(ref, tx, tz, dt, 6.8);
+    const lineFor = (sg) => {
+      let v = 0;
+      for (const t of this.teams) if (t.dir === -sg) for (const m of t.mps) if (!m.isGK) v = sg > 0 ? Math.max(v, m.x) : Math.min(v, m.x);
+      v = sg > 0 ? Math.max(v, b.x) : Math.min(v, b.x);
+      return clamp(v, sg > 0 ? 0 : -HL + 1, sg > 0 ? HL - 1 : 0);
+    };
+    this.moveOfficial(l1, lineFor(1), -HW - 0.9, dt, 6.6, 0);
+    this.moveOfficial(l2, lineFor(-1), HW + 0.9, dt, 6.6, Math.PI);
+  }
+
+  // dipanggil setiap pergantian menit permainan: manajer AI (mentalitas & pergantian)
+  minuteTick(min) {
+    for (const t of this.teams) {
+      t.tac.boost = Math.max(0, t.tac.boost - 0.12);
+      if (t === this.coachTeam || (t === this.humanTeam && this.mode === 'team')) continue;
+      const i = t === this.teams[0] ? 0 : 1;
+      const diff = this.score[i] - this.score[1 - i];
+      if (min >= 68 && diff < 0) t.tac.ment = 1;
+      else if (min >= 80 && diff > 0) t.tac.ment = -1;
+      else if (min < 68) t.tac.ment = 0;
+      if (min >= 56 && min % 7 === 0 && t.subs < 4 && t.bench.some((b) => !b.out && b.p.pos !== 'GK') && this.phase === 'play') {
+        const m = t.mps.filter((x) => !x.isGK && x !== this.userMP && x !== this.ball.owner).sort((a, c) => a.stamina - c.stamina)[0];
+        if (m && (m.stamina < 78 || min >= 70)) {
+          let bi = -1, bs = -1e9;
+          t.bench.forEach((b, k) => { if (b.out || b.p.pos === 'GK') return; const sc = b.p.ovr - posPenalty(b.p.pos, m.sp); if (sc > bs) { bs = sc; bi = k; } });
+          if (bi >= 0) this.doSub(t, m, bi);
+        }
+      }
+    }
+    this.updateTacHUD();
   }
 
   step(dt) {
     this.time += dt;
-    if (this.ctl) this.ctl.poll(dt);
+    if (this.ctl && !this.coachTeam) this.ctl.poll(dt);
     const b = this.ball;
     this.phaseT += dt;
+    this.updateOfficials(dt);
+    this.updateCoaches(dt);
+    const gm = Math.floor(this.clock / 60);
+    if (gm !== this._lastMin) { this._lastMin = gm; if (this.phase === 'play' || this.phase === 'restart') this.minuteTick(gm); }
     // fase
     if (this.phase === 'kickoff') {
       for (const m of this.all) this.idleTowards(m, m.x, m.z, dt, 0);
@@ -366,14 +836,18 @@ class MatchScene {
       m.face += turn;
       m.turn = lerp(m.turn, turn / Math.max(dt, 0.001) / 6, 0.2);
     } else m.turn *= 0.9;
-    // stamina
-    if (sp > m.maxSpeed * 0.85) m.stamina = Math.max(30, m.stamina - dt * 1.6); else m.stamina = Math.min(100, m.stamina + dt * 0.8);
+    // stamina: lelah bertahap sepanjang laga (pressing tinggi lebih menguras) + sprint
+    const tc = m.team.tac;
+    const fat = ((dt * this.timeScale) / 60) * 0.3 * (1.35 - clamp(m.phy, 30, 99) / 140) * (m.isGK ? 0.35 : 1) * (1 + (tc.press - 1) * 0.25 + tc.boost * 0.2);
+    m.fat = Math.min(55, m.fat + fat);
+    if (sp > m.maxSpeed * 0.85) m.stamina -= dt * 1.5; else if (sp < m.maxSpeed * 0.55) m.stamina += dt * 0.6;
+    m.stamina = clamp(m.stamina, 25, 100 - m.fat);
   }
   idleTowards(m, tx, tz, dt, urgency) {
     const dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz);
     let s = 0;
     if (d > 0.4) s = Math.min(d * 1.2, urgency > 0.8 ? m.maxSpeed : m.maxSpeed * lerp(0.45, 0.8, urgency));
-    const stam = 0.85 + 0.15 * (m.stamina / 100);
+    const stam = (0.85 + 0.15 * (m.stamina / 100)) * (1 + m.team.tac.boost * 0.06);
     if (d > 0.01) this.moveMP(m, (dx / d) * s * stam, (dz / d) * s * stam, dt);
     else this.moveMP(m, 0, 0, dt);
     if (s < 0.3 && d < 0.5) { const tf = Math.atan2(this.ball.x - m.x, this.ball.z - m.z); m.face += clamp(angDiff(m.face, tf), -3 * dt, 3 * dt); }
@@ -402,7 +876,8 @@ class MatchScene {
         }
       } else if (owner.team !== t) {
         const cands = t.mps.filter((m) => !m.isGK && m !== hctl).sort((a, c) => this.d2(a, owner) - this.d2(c, owner));
-        const n = (hctl && this.mode === 'team' ? Math.max(0, t.pressers - 1) : t.pressers) + (t.pressExtra > 0 ? 1 : 0);
+        let n = (hctl && this.mode === 'team' ? Math.max(0, t.pressers - 1) : t.pressers) + (t.pressExtra > 0 ? 1 : 0);
+        n = Math.max(hctl && this.mode === 'team' ? 0 : 1, n + (t.tac.press === 2 ? 1 : t.tac.press === 0 ? -1 : 0));
         chasers = cands.slice(0, n);
       }
     }
@@ -445,13 +920,13 @@ class MatchScene {
   }
 
   shapeTarget(m, attacking, bfx, lastDefFx) {
-    const t = m.team, s = m.slot, b = this.ball;
+    const t = m.team, s = m.slot, b = this.ball, tc = t.tac;
     const grp = POS_GROUP[s[0]];
     let f, z, urg = 0.35;
     if (attacking) {
-      f = 0.1 + s[1] * 0.6 + bfx * 0.36;
-      if (grp === 'DEF') f = Math.min(f, bfx + 0.02, 0.62);
-      z = s[2] * HW * 0.88 + b.z * t.dir * 0.15;
+      f = 0.1 + s[1] * 0.6 + bfx * 0.36 + tc.ment * 0.05 - tc.calm * 0.02;
+      if (grp === 'DEF') f = Math.min(f, bfx + 0.02 + tc.ment * 0.04, 0.62 + tc.ment * 0.06);
+      z = s[2] * HW * (0.88 + tc.width * 0.1) + b.z * t.dir * 0.15;
       // lari ke belakang garis pertahanan
       if (grp === 'ATT' || s[0] === 'CAM') {
         m.runT -= 1 / 60;
@@ -463,9 +938,9 @@ class MatchScene {
       // pemain tengah menawarkan opsi pendek
       if (grp === 'MID' && b.owner && b.owner !== m && Math.abs(this.fx(t, b.owner.x) - f) < 0.2) urg = 0.55;
     } else {
-      f = 0.04 + s[1] * 0.68 + (bfx - 0.5) * 0.4;
+      f = 0.04 + s[1] * 0.68 + (bfx - 0.5) * 0.4 + tc.ment * 0.045 + (tc.press - 1) * 0.035;
       if (grp === 'DEF') f = Math.min(f, Math.max(bfx - 0.03, 0.06));
-      z = s[2] * HW * 0.6 + b.z * t.dir * 0.4;
+      z = s[2] * HW * (0.6 + tc.width * 0.04) + b.z * t.dir * 0.4;
       urg = bfx < 0.4 ? 0.75 : 0.5;
       // jaga lawan terdekat di zona
       if (grp === 'DEF') {
@@ -505,19 +980,21 @@ class MatchScene {
     const dGoal = Math.hypot(gx - m.x, m.z);
     let press = 99, presser = null;
     for (const o of t.opp.mps) { const d = Math.hypot(o.x - m.x, o.z - m.z); if (d < press) { press = d; presser = o; } }
+    const tc = t.tac;
     if (m.decT <= 0 && m.holdT > 0.2) {
-      m.decT = t.react * (0.6 + Math.random() * 0.8);
+      m.decT = t.react * (0.6 + Math.random() * 0.8) * (1 + tc.calm * 0.35);
       // tembak?
       if (dGoal < 30) {
         const angF = clamp(1 - Math.abs(m.z) / (Math.abs(gx - m.x) + 2) * 0.7, 0.15, 1);
         let ps = (dGoal < 10 ? 0.85 : dGoal < 17 ? 0.42 : dGoal < 23 ? 0.15 : 0.05) * angF * (0.6 + m.sho / 220);
         if (this.blocked(m, gx, 0)) ps *= 0.45;
+        ps *= (1 + tc.ment * 0.25) * (1 - tc.calm * 0.3);
         if (Math.random() < ps) { this.shoot(m, clamp(0.5 + dGoal / 55, 0.5, 1), null); return; }
       }
       // umpan?
       const best = this.bestPass(m);
       const fwdSpace = this.spaceAhead(m);
-      let dv = clamp(fwdSpace / 12, 0, 1) * 0.65 + m.dri / 300 - (press < 1.8 ? 0.45 : 0) - (m.holdT > 3 ? 0.3 : 0);
+      let dv = clamp(fwdSpace / 12, 0, 1) * 0.65 + m.dri / 300 - (press < 1.8 ? 0.45 : 0) - (m.holdT > 3 ? 0.3 : 0) + tc.ment * 0.08 - tc.calm * 0.3;
       if (best && (best.score > dv || (press < 1.5 && best.score > 0.05))) {
         this.passTo(m, best.mp, best.type);
         return;
@@ -539,7 +1016,7 @@ class MatchScene {
       m.dribSprint = fwdSpace > 6 && m.stamina > 45;
     }
     const d = m.dribDir || [t.dir, 0];
-    const sp = m.maxSpeed * (m.dribSprint ? 0.92 : 0.68) * (0.85 + 0.15 * m.stamina / 100);
+    const sp = m.maxSpeed * (m.dribSprint ? 0.92 : 0.68) * (0.85 + 0.15 * m.stamina / 100) * (1 + tc.boost * 0.05);
     this.moveMP(m, d[0] * sp, d[1] * sp, dt, 9);
   }
 
@@ -588,7 +1065,7 @@ class MatchScene {
       const dx = r.x - m.x, dz = r.z - m.z, d = Math.hypot(dx, dz);
       if (d < 4 || d > 48) continue;
       if (r.isGK && !(this.fx(t, m.x) < 0.3 && d < 30)) continue;
-      const fwd = (dx * t.dir) / 25;
+      const fwd = ((dx * t.dir) / 25) * (1 + t.tac.ment * 0.25 - t.tac.calm * 0.35);
       let recv = 99;
       for (const o of t.opp.mps) { const od = Math.hypot(o.x - r.x, o.z - r.z); if (od < recv) recv = od; }
       const lane = this.laneClear(m.x, m.z, r.x, r.z, t.opp);
@@ -728,7 +1205,7 @@ class MatchScene {
   resolveTackle(m, o, slide) {
     const b = this.ball;
     let p = 0.45 + (m.def - o.dri) / 110 + (slide ? 0.08 : 0);
-    p *= m.team.tackle;
+    p *= m.team.tackle * (1 + m.team.tac.boost * 0.1);
     // dari belakang lebih sulit
     const bx = Math.sin(o.face), bz = Math.cos(o.face);
     if ((m.x - o.x) * bx + (m.z - o.z) * bz < -0.3) p -= 0.15;
@@ -773,7 +1250,7 @@ class MatchScene {
     else if (this.mode === 'player' && mates) { C.setLabel('a', 'Minta Bola', 'hand'); C.setLabel('b', 'Minta Terobosan', 'bolt'); C.setLabel('c', 'Lari!', 'run'); }
     else if (oppBall || !b.owner) { C.setLabel('a', this.mode === 'team' ? 'Ganti' : 'Jaga', this.mode === 'team' ? 'user' : 'shield'); C.setLabel('b', 'Tekel', 'boot'); C.setLabel('c', this.mode === 'team' ? 'Tekan' : 'Sliding', 'shield'); }
     // gerak
-    let mx = C.move.x, mz = C.move.y;
+    let [mx, mz] = this.moveVec(C.move.x, C.move.y);
     const mag = Math.hypot(mx, mz);
     const sprint = C.btn.s.down || (this.mode === 'player' && mates && C.btn.c.down);
     let sp = m.maxSpeed * (sprint ? 1 : 0.7) * (0.85 + 0.15 * m.stamina / 100) * (own ? 0.94 : 1);
@@ -1127,6 +1604,8 @@ class MatchScene {
       // biarkan AI
     }
     this.restart = { type, team, x: px, z: pz, taker, t: 0, ready: false, wait: false };
+    const ln = this.officials[px > 0 ? 1 : 2];
+    if (ln && Math.abs(ln.x - px) < 30) ln.rig.play('flag', 1.4);
     this.phase = 'restart'; this.phaseT = 0;
     if (this.humanTeam === team && this.mode === 'team' && !taker.isGK) this.controlled = taker;
     const label = { throw: 'LEMPARAN KE DALAM', corner: 'TENDANGAN SUDUT', goalkick: 'TENDANGAN GAWANG' }[type];
@@ -1231,6 +1710,8 @@ class MatchScene {
     this.banner(`<div class="goal-t">GOL!</div><div class="goal-n">${esc(scorer.p.n)}${og ? ' (bunuh diri)' : ''} ${min}'</div><div class="goal-c">${crestSVG(club, 28)} ${esc(club.name)}</div>`, 3.6, 'goal');
     SFX.roar(); SFX.whistle(0.3);
     this.cheer = 3;
+    scoringTeam.coach.rig.play('fist', 2.2);
+    scoringTeam.opp.coach.rig.play('calm', 1.6);
     if (this.o.onGoal) this.o.onGoal(this, scorer, idx);
   }
 
@@ -1249,16 +1730,24 @@ class MatchScene {
     }
   }
 
-  render(dt) {
+  render(dt, rdt = dt) {
     const b = this.ball;
     // animasi pemain
     for (const m of this.all) {
       const sp = m.speed;
-      let head = 0;
       const tf = Math.atan2(b.x - m.x, b.z - m.z);
-      head = angDiff(m.face, tf);
+      const head = angDiff(m.face, tf);
       m.rig.place(m.x, m.z, m.face);
       m.rig.animate(dt, { speed: sp, turn: m.turn, headYaw: head, idlePose: m.isGK ? 'gk' : null, celebrate: m.celebrate, celebT: m.celebT });
+    }
+    // pelatih & perangkat pertandingan
+    for (const c of this.coaches) {
+      c.rig.place(c.x, c.z, c.face);
+      c.rig.animate(dt, { speed: Math.hypot(c.vx, c.vz), idlePose: 'coach', headYaw: clamp(angDiff(c.face, Math.atan2(b.x - c.x, b.z - c.z)), -0.9, 0.9) });
+    }
+    for (const o of this.officials) {
+      o.rig.place(o.x, o.z, o.face);
+      o.rig.animate(dt, { speed: Math.hypot(o.vx, o.vz), headYaw: clamp(angDiff(o.face, Math.atan2(b.x - o.x, b.z - o.z)), -0.9, 0.9) });
     }
     this.crowd.update();
     // bola
@@ -1270,14 +1759,17 @@ class MatchScene {
     }
     // penanda
     const c = this.controlled;
-    if (c && this.phase !== 'goal') {
+    const hideMark = this.camMode === 'coach' || (this.camMode === 'pov' && c === this.userMP);
+    if (c && this.phase !== 'goal' && !hideMark) {
       this.ring.visible = true; this.arrow.visible = true;
       this.ring.position.x = c.x; this.ring.position.z = c.z;
       this.arrow.position.set(c.x, 2.35 * (c.p.h / 180) + Math.sin(this.time * 5) * 0.06, c.z);
-      this.$name.innerHTML = `<b>${c.p.num}</b> ${esc(c.p.n)} <i>${c.sp}</i>`;
     } else { this.ring.visible = false; this.arrow.visible = false; }
+    if (c) { const nm = `<b>${c.p.num}</b> ${esc(c.p.n)} <i>${c.sp}</i>`; if (nm !== this._nm) { this._nm = nm; this.$name.innerHTML = nm; } }
     // kamera
-    this.updateCamera(dt);
+    this.updateCamera(dt, rdt);
+    this.updateArms(rdt);
+    this.updateBallInd();
     // jam
     const mm = Math.floor(this.clock / 60), ss = Math.floor(this.clock % 60);
     this.$t.textContent = `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
@@ -1285,25 +1777,36 @@ class MatchScene {
     this.cheer = Math.max(0, this.cheer - dt);
     const nearGoal = Math.max(0, 1 - Math.min(Math.abs(HL - Math.abs(b.x)), 40) / 40);
     SFX.crowdLevel(0.12 + nearGoal * 0.15 + this.cheer * 0.15);
-    this.stadium.update(dt, this.time);
+    this.stadium.update(rdt, this.time);
     this.stadium.setCheer(this.cheer > 0 ? 1 : 0);
     if (((this._rf = (this._rf || 0) + 1) % 3) === 0) this.drawRadar();
   }
 
-  updateCamera(dt) {
+  setLens(fov, near) {
+    if (this.camera.fov !== fov || this.camera.near !== near) { this.camera.fov = fov; this.camera.near = near; this.camera.updateProjectionMatrix(); }
+  }
+
+  updateCamera(dt, rdt = dt) {
     const b = this.ball;
-    let tx = b.x, tz = b.z;
-    if (this.phase === 'goal' && this.scorer && this.phaseT > 0.6) {
+    const cm = this.camMode;
+    if (this.phase === 'goal' && this.scorer && this.phaseT > 0.6 && cm !== 'coach') {
+      this.setLens(40, 0.3);
+      if (this.userMP) this.userMP.rig.hideHead = false;
       const s = this.scorer;
       const k = clamp(dt * 2, 0, 1);
-      this.camLook.lerp(new THREE.Vector3(s.x, 1.2, s.z), k);
-      this.camPos.lerp(new THREE.Vector3(s.x + 4, 3.2, s.z + 7.5), k * 0.8);
+      this.camLook.lerp(_v3.set(s.x, 1.2, s.z), k);
+      this.camPos.lerp(_v3.set(s.x + 4, 3.2, s.z + 7.5), k * 0.8);
       this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
+      this._cine = true;
       return;
     }
+    if (this._cine) { this._cine = false; this.applyCamMode(); }
+    if (cm === 'pov' && this.userMP) { this.updatePOV(rdt); return; }
+    if (cm === 'coach' && this.coachTeam) { this.updateCoachCam(rdt); return; }
+    let tx = b.x, tz = b.z;
     if (this.mode === 'player' && this.userMP) { tx = lerp(b.x, this.userMP.x, 0.35); tz = lerp(b.z, this.userMP.z, 0.35); }
     let off;
-    if (this.camMode === 'close') off = [0, 11, 15.5];
+    if (cm === 'close') off = [0, 11, 15.5];
     else off = [0, 15, 21.5];
     const lx = clamp(tx, -HL + 8, HL - 8) * 0.96, lz = clamp(tz, -HW, HW) * 0.55;
     const k = clamp(dt * 3, 0, 1);
@@ -1312,6 +1815,79 @@ class MatchScene {
     this.camPos.x += (px - this.camPos.x) * k; this.camPos.y += (py - this.camPos.y) * k; this.camPos.z += (pz - this.camPos.z) * k;
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+  }
+
+  lookDir(eye, yaw, pitch) {
+    const cp = Math.cos(pitch);
+    this.camera.position.copy(eye);
+    this.camera.lookAt(eye.x + Math.sin(yaw) * cp, eye.y + Math.sin(pitch), eye.z + Math.cos(yaw) * cp);
+  }
+
+  // kamera orang pertama dari mata pemain kita
+  updatePOV(dt) {
+    const m = this.userMP, b = this.ball;
+    m.rig.j.neck.localToWorld(_v3.set(0, 0.17, 0.09));
+    if (!this.povEye) this.povEye = _v3.clone();
+    const e = this.povEye;
+    e.x = _v3.x; e.z = _v3.z;
+    e.y += (_v3.y - e.y) * clamp(dt * 9, 0, 1); // redam guncangan vertikal
+    const toBall = Math.atan2(b.x - m.x, b.z - m.z);
+    const dBall = Math.hypot(b.x - m.x, b.z - m.z);
+    const own = b.owner === m;
+    const stick = this.ctl ? Math.hypot(this.ctl.move.x, this.ctl.move.y) > 0.3 : false;
+    let target, rate;
+    if (own) { target = m.face; rate = 3.2; }
+    else if (stick && m.speed > 2) {
+      target = Math.atan2(m.vx, m.vz);
+      const d = angDiff(target, toBall);
+      if (Math.abs(d) < 1.7) target += d * 0.45;
+      rate = 2.4;
+    } else if (this.phase === 'restart' && this.restart && this.restart.taker === m) { target = Math.atan2(-m.x * 0.5, -m.z); rate = 2; }
+    else { target = toBall; rate = 3.4; }
+    this.povYaw += angDiff(this.povYaw, target) * clamp(dt * rate, 0, 1);
+    let pitch = own ? -0.3 - clamp(m.speed / 7, 0, 1) * 0.12 : clamp(Math.atan2(b.y - e.y, Math.max(dBall, 1.2)) * 0.8 - 0.07, -0.6, 0.35);
+    this.povPitch += (pitch - this.povPitch) * clamp(dt * 4, 0, 1);
+    this.setLens(72, 0.07);
+    m.rig.hideHead = true;
+    this.lookDir(e, this.povYaw, this.povPitch);
+  }
+
+  // kamera orang pertama pelatih di area teknik
+  updateCoachCam(dt) {
+    const c = this.coachTeam.coach, b = this.ball;
+    const sp = Math.hypot(c.vx, c.vz);
+    c.bob = (c.bob || 0) + dt * sp * 5.5;
+    const eyeY = 1.68 * c.rig.root.scale.y + Math.sin(c.bob) * 0.03 * clamp(sp, 0, 1);
+    if (this.dragT > 0) this.dragT -= dt;
+    else if (this.follow) {
+      const ty = Math.atan2(b.x - c.x, b.z - c.z);
+      const dist = Math.hypot(b.x - c.x, b.z - c.z);
+      const tp = clamp(Math.atan2(b.y - eyeY, dist), -0.6, 0.3) + 0.03;
+      const k = clamp(dt * 2.4, 0, 1);
+      this.povYaw += angDiff(this.povYaw, ty) * k;
+      this.povPitch += (tp - this.povPitch) * k;
+    }
+    this.setLens([62, 40, 26][this.zoom], 0.05);
+    this.lookDir(_v3.set(c.x, eyeY, c.z), this.povYaw, this.povPitch);
+  }
+
+  // panah penunjuk bola saat bola di luar layar (mode POV)
+  updateBallInd() {
+    const pov = (this.camMode === 'pov' || this.camMode === 'coach') && !this._cine;
+    const hide = () => { if (this._indOn) { this.$ind.style.display = 'none'; this._indOn = false; } };
+    if (!pov || this.phase === 'end') return hide();
+    const b = this.ball;
+    _v3.set(b.x, b.y, b.z).project(this.camera);
+    const behind = _v3.z > 1;
+    let x = _v3.x, y = _v3.y;
+    if (!behind && Math.abs(x) < 0.94 && Math.abs(y) < 0.92) return hide();
+    if (behind) { x = -x; y = -y; if (Math.abs(x) + Math.abs(y) < 0.05) y = -1; }
+    const k = 1 / Math.max(Math.abs(x) / 0.86, Math.abs(y) / 0.74, 1e-3);
+    const W = window.innerWidth, H = window.innerHeight;
+    const px = (x * k * 0.5 + 0.5) * W, py = (-Math.max(y * k, -0.42) * 0.5 + 0.5) * H; // tidak menutupi radar di bawah
+    if (!this._indOn) { this.$ind.style.display = 'block'; this._indOn = true; }
+    this.$ind.style.transform = `translate(${(px - 20).toFixed(1)}px, ${(py - 20).toFixed(1)}px)`;
+    this.$ind.firstChild.style.transform = `rotate(${(-Math.atan2(y, x)).toFixed(3)}rad)`;
   }
 
   drawRadar() {
@@ -1345,7 +1921,7 @@ class MatchScene {
     const players = [];
     for (const t of this.teams) {
       const my = t === this.teams[0] ? hg : ag, their = t === this.teams[0] ? ag : hg;
-      for (const m of t.mps) {
+      for (const m of [...t.mps, ...t.subbedOut]) {
         const s = m.st;
         let r = 6.0 + s.g * 1.0 + s.a * 0.7 + s.pc * 0.035 - (s.ps - s.pc) * 0.05 + s.sot * 0.15 + s.tkw * 0.18 + s.int * 0.08 + s.sv * 0.35 + (my > their ? 0.35 : my < their ? -0.25 : 0);
         if (m.isGK || POS_GROUP[m.sp] === 'DEF') r += their === 0 ? 0.6 : -0.22 * their;

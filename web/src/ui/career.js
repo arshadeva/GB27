@@ -3,6 +3,7 @@ import { show, G, topBar, tabsHTML, modal, closeModal, confirmBox, toast, crest,
 import { icon } from '../icons.js';
 import { esc, clamp, rnd, fmtDate, fmtDateShort, gauss, pick, weighted } from '../util.js';
 import { saveGame } from '../app.js';
+import { saveSettings } from '../store.js';
 import { FORMATIONS, POS_GROUP, POS_NAME, ATTR_FIELD, ATTR_FIELD_LONG, ATTR_GK, ATTR_GK_LONG, refreshPlayer, playerWage, playerValue } from '../db.js';
 import { fixtureOf, setResult, playWeek, simMatch, table, topScorers, positionOf, addNews, aiTransfers, endSeasonProcess, startSeason, seasonLabel, weekDate, MID_BREAK_WEEK, squadOf, applyPlayedResult, avgRating, lineupFor } from '../season.js';
 import { launchMatch, resultHTML, simRemainder } from './matchflow.js';
@@ -225,8 +226,10 @@ export function preMatch(fx) {
       <div style="text-align:center"><div class="vsx">VS</div><div class="small mut">${esc(H.stadium)}</div><div class="small mut">Pekan ${s.week + 1} · ${fmtDateShort(weekDate(s, s.week))}</div></div>
       <div class="team">${crest(A, 70)}<div class="nm">${esc(A.name)}</div><div class="small mut">${A.id === club.id ? 'Timmu' : ''}</div></div></div></div>
     <div class="panel" style="margin-top:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="pill ${ROLE_LABEL[role][1]}">${ROLE_LABEL[role][0]}</span><div class="small grow" style="min-width:200px">${info}</div>
-      ${role !== 'out' ? `<button class="btn primary" data-act="play">${icon('play', 16)} Main</button>` : ''}<button class="btn" data-act="sim">${icon('sparkle', 16)} Simulasi</button></div></div></div>`, {
+      ${role !== 'out' ? `<button class="btn primary" data-act="play">${icon('play', 16)} Main</button>` : ''}<button class="btn" data-act="sim">${icon('sparkle', 16)} Simulasi</button></div>
+    ${role !== 'out' ? `<div class="panel" style="margin-top:10px"><div class="field"><label>${icon('camera', 12)} Kamera Pertandingan</label><div class="opts">${[['pov', 'POV · Mata Pemain'], ['broadcast', 'Siaran TV'], ['close', 'Dekat']].map(([v, l]) => `<button class="opt ${(G.settings.careerCam || 'pov') === v ? 'on' : ''}" data-act="cam" data-v="${v}">${l}</button>`).join('')}</div><div class="small mut" style="margin-top:4px">Mode POV: lihat lapangan dari mata pemainmu. Joystick mengikuti arah pandang. Bisa diganti saat main lewat tombol kamera.</div></div></div>` : ''}</div></div>`, {
     back: () => playerHub('home'),
+    cam: (d) => { G.settings.careerCam = d.v; saveSettings(G.settings); preMatch(fx); },
     play: () => playCareer(fx, false),
     sim: () => playCareer(fx, true),
   }, { back: () => playerHub('home') });
@@ -254,7 +257,7 @@ function playCareer(fx, sim) {
     return;
   }
   const opts = {
-    state: s, homeId: hId, awayId: aId, humanSide: fx.home ? 'home' : 'away', controlMode: 'player', userPid: p.id, celebration: c.cel, quitLabel: 'Simulasi Sisa Laga',
+    state: s, homeId: hId, awayId: aId, humanSide: fx.home ? 'home' : 'away', controlMode: 'player', userPid: p.id, celebration: c.cel, quitLabel: 'Simulasi Sisa Laga', camera: G.settings.careerCam || 'pov',
     onEnd: (res) => {
       if (res.quit) simRemainder(s, res);
       if (firstHalf) { for (const e of firstHalf) { if (e.pid >= 0 && s.players[e.pid]) { s.players[e.pid].ss.g++; if (e.ast >= 0) s.players[e.ast].ss.as++; } } }
