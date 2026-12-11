@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'com.dokulite.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.dokulite.app'
+        minSdk 21
+        targetSdk 34
+        versionCode runNumber
+        versionName "1.0.${runNumber}"
+    }
+
+    signingConfigs {
+        dokulite {
+            // kunci tetap supaya versi baru bisa dipasang menimpa versi lama
+            storeFile file('dokulite.keystore')
+            storePassword 'android'
+            keyAlias 'dokulite'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.dokulite
+        }
+        debug {
+            signingConfig signingConfigs.dokulite
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    androidResources {
+        noCompress += ['wasm', 'bcmap']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

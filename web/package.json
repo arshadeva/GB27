@@ -1,0 +1,18 @@
+{
+  "name": "dokulite-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "docx-preview": "0.4.1",
+    "jszip": "3.10.1",
+    "pdfjs-dist": "6.5.438",
+    "xlsx": "0.18.5"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10"
+  }
+}
